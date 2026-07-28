@@ -7,10 +7,15 @@ import ConfirmDialog from './components/ConfirmDialog'
 import Toast from './components/Toast'
 import TaskDetailModal from './components/TaskDetailModal'
 import DarkModeToggle from './components/DarkModeToggle'
+import LandingPage from './components/LandingPage'
 import { getTasks, createTask, updateTask, deleteTask } from './services/taskService'
 import { applyFilters } from './utils/filterSort'
 
 export default function App() {
+  const [showLanding, setShowLanding] = useState(() => {
+    return !localStorage.getItem('hasVisited')
+  })
+
   const [tasks, setTasks] = useState(getTasks)
   const [taskToEdit, setTaskToEdit] = useState(null)
   const [showForm, setShowForm] = useState(false)
@@ -110,6 +115,15 @@ export default function App() {
     ...filters,
     searchQuery,
   })
+
+  function handleGetStarted() {
+    localStorage.setItem('hasVisited', 'true')
+    setShowLanding(false)
+  }
+
+  if (showLanding) {
+    return <LandingPage onGetStarted={handleGetStarted} />
+  }
 
   return (
     <div
