@@ -144,7 +144,7 @@ export default function App() {
               className="text-xl font-medium tracking-tight"
               style={{ color: 'var(--md-on-surface)' }}
             >
-              Task Manager
+              Tasks
             </h1>
             <p
               className="text-xs mt-0.5"
