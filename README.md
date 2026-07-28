@@ -1,7 +1,5 @@
 # Task Manager
 
-> **Alpha Release** — This project is in early development. Features may change, break, or be incomplete.
-
 A modern task management app with built-in AI document generation. Create and organize tasks, then generate academic guides, research literature reviews, or productivity tips powered by free AI.
 
 ## Features
@@ -10,6 +8,7 @@ A modern task management app with built-in AI document generation. Create and or
 - **Priority levels** — Low, medium, and high priority with visual indicators
 - **Search & filter** — Find tasks by keyword, filter by status/priority, sort by date
 - **Task detail modal** — Expanded view with full task information
+- **Dark mode** — Toggle between light and dark themes with an animated sun/moon transition; respects system preference and persists choice
 - **AI Document Generation** — Generate context-aware documents per task:
   - *Daily tasks* → Quick tips and checklists
   - *Academic tasks* → Structured study guides with APA-cited scholarly references
@@ -21,7 +20,6 @@ A modern task management app with built-in AI document generation. Create and or
 - **Frontend** — React 19, Tailwind CSS 4, Vite 8
 - **Backend** — Express (serves AI generation endpoint)
 - **AI** — Pollinations.ai (free GPT-4 access)
-- **Scholar Search** — Google Scholar scraping for real references
 - **Linting** — Oxlint
 
 ## Getting Started
@@ -57,30 +55,6 @@ npm start
 
 The Express server serves the built static files and the AI API on port 3001.
 
-## API
-
-### `POST /api/generate`
-
-Generates an AI document based on task content.
-
-**Body:**
-```json
-{
-  "title": "Task title",
-  "description": "Optional description",
-  "instructions": "Optional context for AI generation"
-}
-```
-
-**Response:**
-```json
-{
-  "content": "Generated markdown content...",
-  "taskType": "academic",
-  "scholarRefsCount": 5
-}
-```
-
 ## Project Structure
 
 ```
@@ -89,7 +63,7 @@ Generates an AI document based on task content.
 │   ├── App.jsx            # Root component
 │   ├── components/        # UI components
 │   ├── services/          # Local storage task service
-│   ├── styles/            # Global styles
+│   ├── styles/            # Global styles (Material You tokens + dark mode)
 │   └── utils/             # Filter/sort helpers
 ├── public/                # Static assets
 ├── index.html             # Entry HTML
@@ -100,7 +74,6 @@ Generates an AI document based on task content.
 
 - Google Scholar scraping may be rate-limited or blocked
 - AI responses depend on Pollinations.ai availability
-- No user authentication or multi-user support
 - Tasks are stored in browser localStorage only (no cloud sync)
 - No offline support for AI features
 

@@ -18,89 +18,136 @@ app.use(express.static(join(__dirname, 'dist')))
 // AI Document Generation Endpoint
 // ========================================
 
-const G4F_API_URL = 'https://text.pollinations.ai/openai'
+/**
+ * Free models to try in order of preference.
+ * These are available on Pollinations without an API key.
+ */
+const FREE_MODELS = ['openai', 'mistral', 'llama', 'qwen-coder']
 
 /**
- * Calls the Pollinations.ai free AI API.
- * Uses the GET text endpoint which reliably returns clean text content.
+ * Extracts usable text content from an AI response, handling various response formats.
+ * Returns null if content is invalid.
+ */
+function extractContent(raw) {
+  if (!raw || raw.trim().length < 50) return null
+  let result = raw.trim()
+
+  // Handle JSON-wrapped responses
+  if (result.startsWith('{') && (result.includes('"role"') || result.includes('"choices"'))) {
+    try {
+      const parsed = JSON.parse(result)
+      if (parsed.choices?.[0]?.message?.content?.length > 50) {
+        result = parsed.choices[0].message.content.trim()
+      } else if (parsed.content?.length > 50) {
+        result = parsed.content.trim()
+      } else {
+        return null
+      }
+    } catch {
+      // Not valid JSON — if it looks like internal reasoning, reject it
+      if (result.includes('"reasoning"') && result.includes('"tool_calls"') && !result.includes('## ')) {
+        return null
+      }
+    }
+  }
+
+  // Reject internal reasoning output
+  if (result.includes('"reasoning"') && result.includes('"tool_calls"') && !result.includes('## ')) {
+    return null
+  }
+
+  return result.length >= 50 ? result : null
+}
+
+/**
+ * Calls the Pollinations.ai free text API.
+ * Uses multiple strategies and model fallbacks to ensure reliable free generation:
+ *  1. POST to text.pollinations.ai (OpenAI-compatible, no key needed)
+ *  2. GET to text.pollinations.ai/{prompt} (simplest, most reliable free endpoint)
+ *  3. Rotates through multiple free models if one is rate-limited
  */
 async function callAI(messages) {
   const systemMsg = messages.find((m) => m.role === 'system')?.content || ''
   const userMsg = messages.find((m) => m.role === 'user')?.content || ''
   const seed = Math.floor(Math.random() * 100000)
+  const errors = []
 
-  // Strategy 1: POST to /openai endpoint with non-reasoning model
-  try {
-    const response = await fetch(G4F_API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'openai',
-        messages,
-        max_tokens: 4000,
-        temperature: 0.7,
-        seed,
-      }),
-      signal: AbortSignal.timeout(120000),
-    })
-
-    if (response.ok) {
-      const data = await response.json()
-      const content = data?.choices?.[0]?.message?.content
-
-      if (content && content.trim().length > 50) {
-        console.log('[AI] POST endpoint returned valid content')
-        return content.trim()
-      }
-      console.log('[AI] POST returned empty/short content, trying GET...')
-    } else {
-      console.log(`[AI] POST returned ${response.status}, trying GET...`)
-    }
-  } catch (err) {
-    console.log(`[AI] POST failed: ${err.message}, trying GET...`)
-  }
-
-  // Strategy 2: GET text endpoint (always returns plain text, no JSON wrapping)
-  console.log('[AI] Using GET text endpoint...')
-  const prompt = encodeURIComponent(userMsg.substring(0, 4000))
-  const system = encodeURIComponent(systemMsg.substring(0, 1000))
-  const getUrl = `https://text.pollinations.ai/${prompt}?model=openai&system=${system}&seed=${seed}&noCache=true`
-
-  const getRes = await fetch(getUrl, {
-    signal: AbortSignal.timeout(120000),
-  })
-
-  if (!getRes.ok) {
-    throw new Error(`GET endpoint returned ${getRes.status}`)
-  }
-
-  const text = await getRes.text()
-
-  if (!text || text.trim().length < 50) {
-    throw new Error('AI returned empty or too short response')
-  }
-
-  // If GET endpoint accidentally returns JSON (rare), extract content
-  let result = text.trim()
-  if (result.startsWith('{') && result.includes('"role"')) {
+  for (const model of FREE_MODELS) {
+    // Strategy A: POST request (richer, supports full message history)
     try {
-      const parsed = JSON.parse(result)
-      if (parsed.content && parsed.content.length > 50) {
-        result = parsed.content
-      } else if (parsed.choices?.[0]?.message?.content) {
-        result = parsed.choices[0].message.content
+      console.log(`[AI] Trying POST with model: ${model}`)
+      const response = await fetch('https://text.pollinations.ai/', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Referer': 'https://task-manager.app',
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          seed,
+          jsonMode: false,
+        }),
+        signal: AbortSignal.timeout(90000),
+      })
+
+      if (response.ok) {
+        const data = await response.json()
+        const content = extractContent(data?.choices?.[0]?.message?.content)
+        if (content) {
+          console.log(`[AI] POST(${model}) returned valid content (${content.length} chars)`)
+          return content
+        }
+        console.log(`[AI] POST(${model}) returned empty/short content`)
+      } else {
+        const status = response.status
+        const errorBody = await response.text().catch(() => '')
+        console.log(`[AI] POST(${model}) returned ${status}: ${errorBody.substring(0, 100)}`)
+        errors.push(`POST ${model}: ${status}`)
+        // If rate limited (429), move to next model immediately
+        if (status === 429) continue
       }
-    } catch {
-      // Not valid JSON, keep as-is (it's likely just text that starts with {)
+    } catch (err) {
+      console.log(`[AI] POST(${model}) failed: ${err.message}`)
+      errors.push(`POST ${model}: ${err.message}`)
+    }
+
+    // Strategy B: GET request (simpler, often bypasses rate limits)
+    try {
+      console.log(`[AI] Trying GET with model: ${model}`)
+      const prompt = encodeURIComponent(userMsg.substring(0, 3500))
+      const system = encodeURIComponent(systemMsg.substring(0, 800))
+      const getUrl = `https://text.pollinations.ai/${prompt}?model=${model}&system=${system}&seed=${seed + 1}`
+
+      const getRes = await fetch(getUrl, {
+        headers: { 'Referer': 'https://task-manager.app' },
+        signal: AbortSignal.timeout(90000),
+      })
+
+      if (getRes.ok) {
+        const text = await getRes.text()
+        const content = extractContent(text)
+        if (content) {
+          console.log(`[AI] GET(${model}) returned valid content (${content.length} chars)`)
+          return content
+        }
+        console.log(`[AI] GET(${model}) returned empty/short content`)
+      } else {
+        console.log(`[AI] GET(${model}) returned ${getRes.status}`)
+        errors.push(`GET ${model}: ${getRes.status}`)
+      }
+    } catch (err) {
+      console.log(`[AI] GET(${model}) failed: ${err.message}`)
+      errors.push(`GET ${model}: ${err.message}`)
     }
   }
 
-  // Reject if it's clearly reasoning/internal output
-  if (result.includes('"reasoning"') && result.includes('"tool_calls"') && !result.includes('## ')) {
-    throw new Error('AI returned internal reasoning instead of document content')
-  }
-
-  return result
+  // All models and strategies exhausted
+  throw new Error(
+    `AI generation failed after trying ${FREE_MODELS.length} models. ` +
+    `The free AI service may be temporarily overloaded. Please wait a moment and try again. ` +
+    `(Details: ${errors.slice(0, 4).join('; ')})`
+  )
 }
 
 /**
@@ -258,27 +305,7 @@ app.post('/api/generate', async (req, res) => {
 
     // Build messages and call AI
     const messages = buildMessages(taskType, title, description, instructions, scholarRefs)
-    let content = await callAI(messages)
-
-    // Safety: ensure content is clean text, not raw JSON from the AI API
-    if (content.startsWith('{') && content.includes('"role"')) {
-      try {
-        const parsed = JSON.parse(content)
-        // If it's a raw API response object, extract the actual content
-        if (parsed.content) {
-          content = parsed.content
-        } else if (parsed.choices?.[0]?.message?.content) {
-          content = parsed.choices[0].message.content
-        } else {
-          throw new Error('AI returned malformed response')
-        }
-      } catch {
-        // If it looks like JSON but can't be parsed meaningfully, reject it
-        if (content.includes('"reasoning"') && !content.includes('## ')) {
-          throw new Error('AI returned internal reasoning instead of content')
-        }
-      }
-    }
+    const content = await callAI(messages)
 
     console.log(`[AI] Success! Generated ${content.length} chars`)
 
@@ -290,13 +317,13 @@ app.post('/api/generate', async (req, res) => {
   } catch (err) {
     console.error('[AI] Generation Error:', err.message || err)
     res.status(500).json({
-      error: 'Failed to generate document. The AI service may be temporarily unavailable. Please try again.',
+      error: err.message || 'Failed to generate document. The AI service may be temporarily unavailable. Please try again.',
     })
   }
 })
 
 // SPA fallback - serve index.html for all non-API routes
-app.get('*', (req, res) => {
+app.get('*', (_req, res) => {
   res.sendFile(join(__dirname, 'dist', 'index.html'))
 })
 
